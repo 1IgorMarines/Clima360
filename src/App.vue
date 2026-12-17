@@ -3,13 +3,13 @@
     <div style="background-color: #000; padding: 15px; border-radius: 15px;">
       <h1>Informações Meteorológicas</h1>
       <div class="input-container">
-        <input type="text" v-model="cityInput" class="custom-input" placeholder="Digite sua cidade aqui" />
-        <button class="custom-button" @click="handleFetch">
-          <span>Buscar Clima</span>
+        <input type="text" v-model="cityInput" class="custom-input" placeholder="Digite sua cidade aqui" @keyup.enter="handleFetch" />
+        <button class="custom-button" @click="handleFetch" :disabled="loading">
+          <span>{{ loading ? 'Buscando...' : 'Buscar Clima' }}</span>
         </button>
       </div>
 
-      <p v-if="errorMessage" class="error-message">{{ this.errorMessage }}</p>
+      <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
       <div class="responseApiContainer" v-if="!data">
         <h2>Digite um endereço correto para obter as informações meteorológicas.</h2>
       </div>
@@ -26,31 +26,66 @@
 </template>
 
 <script>
+// Open-Meteo: API gratuita e sem chave (geocodificação + clima atual)
+const WEATHER_CODES = {
+  0: ['céu limpo', '01'], 1: ['predominantemente limpo', '02'], 2: ['parcialmente nublado', '03'], 3: ['nublado', '04'],
+  45: ['neblina', '50'], 48: ['neblina com geada', '50'],
+  51: ['garoa fraca', '09'], 53: ['garoa', '09'], 55: ['garoa forte', '09'], 56: ['garoa congelante', '09'], 57: ['garoa congelante forte', '09'],
+  61: ['chuva fraca', '10'], 63: ['chuva', '10'], 65: ['chuva forte', '10'], 66: ['chuva congelante', '13'], 67: ['chuva congelante forte', '13'],
+  71: ['neve fraca', '13'], 73: ['neve', '13'], 75: ['neve forte', '13'], 77: ['grãos de neve', '13'],
+  80: ['pancadas de chuva fracas', '09'], 81: ['pancadas de chuva', '09'], 82: ['pancadas de chuva fortes', '09'],
+  85: ['pancadas de neve', '13'], 86: ['pancadas de neve fortes', '13'],
+  95: ['trovoada', '11'], 96: ['trovoada com granizo', '11'], 99: ['trovoada com granizo forte', '11']
+};
+
 export default {
   data() {
     return {
       cityInput: '',
-      apiKey: import.meta.env.VITE_APIKEY,
-      lang: 'pt_br',
-      unit: 'metric',
       errorMessage: null,
+      loading: false,
       data: null
     };
   },
   methods: {
-    handleFetch() {
-      const api = `https://api.openweathermap.org/data/2.5/weather?q=${this.cityInput}&units=${this.unit}&lang=${this.lang}&appid=${this.apiKey}`;
-
-      fetch(api)
-        .then((response) => response.json())
-        .then((data) => {
-          this.data = data;
-          this.errorMessage = null;
-        })
-        .catch((error) => {
-          console.error('Erro:', error);
-          this.errorMessage = 'Erro ao obter dados. Verifique a cidade e tente novamente.';
-        });
+    async handleFetch() {
+      const city = this.cityInput.trim();
+      if (!city) {
+        this.errorMessage = 'Digite o nome de uma cidade.';
+        return;
+      }
+      this.loading = true;
+      this.errorMessage = null;
+      try {
+        const geoRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=pt&format=json`
+        );
+        const geo = await geoRes.json();
+        const place = geo.results && geo.results[0];
+        if (!place) {
+          this.data = null;
+          this.errorMessage = 'Cidade não encontrada. Verifique o nome e tente novamente.';
+          return;
+        }
+        const wRes = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,weather_code,is_day&timezone=auto`
+        );
+        const weather = await wRes.json();
+        const current = weather.current;
+        const [description, icon] = WEATHER_CODES[current.weather_code] || ['condição desconhecida', '03'];
+        this.data = {
+          name: place.name,
+          sys: { country: place.country_code || place.country },
+          main: { temp: Math.round(current.temperature_2m * 10) / 10 },
+          weather: [{ description, icon: icon + (current.is_day ? 'd' : 'n') }]
+        };
+      } catch (error) {
+        console.error('Erro:', error);
+        this.data = null;
+        this.errorMessage = 'Erro ao obter dados. Tente novamente em instantes.';
+      } finally {
+        this.loading = false;
+      }
     }
   }
 };
